@@ -1,0 +1,77 @@
+version: "3.9"
+
+services:
+  # ── Backend API ───────────────────────────────────────────────────────────
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      - USE_MOCK=${USE_MOCK:-true}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - DATABASE_URL=postgresql://arena:arena@postgres:5432/strategy_arena
+      - REDIS_URL=redis://redis:6379/0
+      - QLIB_DATA_DIR=/data/qlib
+    volumes:
+      - qlib_data:/data/qlib
+    depends_on:
+      - postgres
+      - redis
+    restart: unless-stopped
+
+  # ── Celery Worker (async backtest jobs) ───────────────────────────────────
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: celery -A strategy_arena.worker worker --loglevel=info --concurrency=4
+    environment:
+      - USE_MOCK=${USE_MOCK:-true}
+      - DATABASE_URL=postgresql://arena:arena@postgres:5432/strategy_arena
+      - REDIS_URL=redis://redis:6379/0
+      - QLIB_DATA_DIR=/data/qlib
+    volumes:
+      - qlib_data:/data/qlib
+    depends_on:
+      - postgres
+      - redis
+    restart: unless-stopped
+
+  # ── Web Frontend ──────────────────────────────────────────────────────────
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    ports:
+      - "3000:3000"
+    environment:
+      - NEXT_PUBLIC_API_URL=http://localhost:8000
+    depends_on:
+      - api
+    restart: unless-stopped
+
+  # ── PostgreSQL ────────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: arena
+      POSTGRES_PASSWORD: arena
+      POSTGRES_DB: strategy_arena
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    restart: unless-stopped
+
+  # ── Redis (leaderboard cache + job queue) ─────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  qlib_data:
