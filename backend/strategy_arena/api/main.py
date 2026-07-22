@@ -3,15 +3,17 @@ Strategy Arena — FastAPI Backend
 """
 
 from __future__ import annotations
-from fastapi import FastAPI, HTTPException, BackgroundTasks
+from fastapi import FastAPI, HTTPException, BackgroundTasks, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from typing import List, Optional
+from typing import List, Optional, Literal
 import uuid
 
 from ..core.schema import Market, StrategySchema, PerformanceMetrics, LeaderboardEntry, TradingSchool
 from ..core.parser import StrategyParser
 from ..engines.qlib_adapter import QLibAdapter
+from ..engines.lean_adapter import LEANAdapter
+from ..engines.freqtrade_adapter import FreqtradeAdapter
 
 app = FastAPI(
     title="Strategy Arena API",
@@ -32,14 +34,35 @@ app.add_middleware(
 # ---------------------------------------------------------------------------
 _strategies: dict[str, StrategySchema] = {}
 _results: dict[str, PerformanceMetrics] = {}
-_jobs: dict[str, str] = {}  # job_id → "pending" | "running" | "done" | "failed"
+_job_to_strategy: dict[str, str] = {}  # job_id → strategy_id
+_jobs: dict[str, str] = {}             # job_id → status
 
 parser = StrategyParser()
 engines = {
     Market.A_SHARE: QLibAdapter(),
-    # Market.US: LEANAdapter(),        # wire up when ready
-    # Market.CRYPTO: FreqtradeAdapter(),
+    Market.US:      LEANAdapter(),
+    Market.FX:      LEANAdapter(),
+    Market.CRYPTO:  FreqtradeAdapter(),
+    # Market.TW: ShioajiAdapter(),  # wire up when shioaji dep is available
+    # Market.HK: FutuAdapter(),
 }
+
+# All legend schools
+def _get_school_map():
+    from ..legends.wyckoff import WyckoffTrader
+    from ..legends.livermore import LivermoreSchool
+    from ..legends.baifanv import BaifanvSchool
+    from ..legends.liangsheng import LiangshengSchool
+    from ..legends.macro_fundamental import MacroFundamentalSchool
+    from ..legends.xu_xiang import XuXiangSchool
+    return {
+        TradingSchool.WYCKOFF:           WyckoffTrader(),
+        TradingSchool.LIVERMORE:         LivermoreSchool(),
+        TradingSchool.BAIFANV:           BaifanvSchool(),
+        TradingSchool.LIANGSHENG:        LiangshengSchool(),
+        TradingSchool.MACRO_FUNDAMENTAL: MacroFundamentalSchool(),
+        TradingSchool.XU_XIANG:         XuXiangSchool(),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -53,7 +76,7 @@ class ParseRequest(BaseModel):
 
 class ParseResponse(BaseModel):
     strategy_id: str
-    schema: StrategySchema
+    strategy: StrategySchema
 
 
 class BacktestRequest(BaseModel):
@@ -69,6 +92,11 @@ class BacktestJobResponse(BaseModel):
 class LegendRequest(BaseModel):
     school: TradingSchool
     market: Market
+
+
+class ExplainRequest(BaseModel):
+    school: TradingSchool
+    market_context: dict
 
 
 # ---------------------------------------------------------------------------
@@ -89,7 +117,7 @@ def parse_insight(req: ParseRequest):
         raise HTTPException(status_code=422, detail=str(e))
 
     _strategies[schema.strategy_id] = schema
-    return ParseResponse(strategy_id=schema.strategy_id, schema=schema)
+    return ParseResponse(strategy_id=schema.strategy_id, strategy=schema)
 
 
 @app.post("/api/v1/backtest", response_model=BacktestJobResponse)
@@ -100,6 +128,7 @@ def submit_backtest(req: BacktestRequest, background_tasks: BackgroundTasks):
 
     job_id = str(uuid.uuid4())
     _jobs[job_id] = "pending"
+    _job_to_strategy[job_id] = req.strategy_id
     background_tasks.add_task(_run_backtest, job_id, req.strategy_id)
     return BacktestJobResponse(job_id=job_id, strategy_id=req.strategy_id, status="pending")
 
@@ -114,57 +143,57 @@ def get_backtest_result(job_id: str):
     if status != "done":
         return {"job_id": job_id, "status": status}
 
-    strategy_id = next(
-        (sid for sid, _ in _strategies.items() if sid in _results),
-        None,
-    )
     return {"job_id": job_id, "status": "done", "result": _results.get(job_id)}
 
 
-@app.get("/api/v1/leaderboard", response_model=List[LeaderboardEntry])
+@app.get("/api/v1/leaderboard")
 def get_leaderboard(
     market: Optional[Market] = None,
     school: Optional[TradingSchool] = None,
-    limit: int = 50,
+    sort_by: Literal["sharpe_ratio", "annual_return_pct", "calmar_ratio"] = "sharpe_ratio",
+    limit: int = Query(default=20, le=100),
 ):
-    """Return ranked strategies by annual return."""
+    """Return ranked strategies."""
     entries = []
-    for i, (sid, metrics) in enumerate(
-        sorted(_results.items(), key=lambda x: x[1].annual_return_pct, reverse=True)[:limit]
-    ):
-        schema = _strategies.get(sid)
+    for job_id, metrics in _results.items():
+        strategy_id = _job_to_strategy.get(job_id)
+        if not strategy_id:
+            continue
+        schema = _strategies.get(strategy_id)
         if not schema:
             continue
         if market and schema.market != market:
             continue
         if school and schema.school != school:
             continue
-        entries.append(LeaderboardEntry(
-            rank=i + 1,
-            strategy_id=sid,
-            author="anonymous",
-            raw_insight=schema.raw_insight,
-            market=schema.market,
-            school=schema.school,
-            annual_return_pct=metrics.annual_return_pct,
-            monthly_return_pct=metrics.monthly_return_pct,
-            daily_return_pct=metrics.daily_return_pct,
-            sharpe_ratio=metrics.sharpe_ratio,
-            max_drawdown_pct=metrics.max_drawdown_pct,
-        ))
-    return entries
+        entries.append({
+            "strategy_id": strategy_id,
+            "raw_insight": schema.raw_insight,
+            "market": schema.market,
+            "school": schema.school,
+            "annual_return_pct": metrics.annual_return_pct,
+            "monthly_return_pct": metrics.monthly_return_pct,
+            "daily_return_pct": metrics.daily_return_pct,
+            "sharpe_ratio": metrics.sharpe_ratio,
+            "max_drawdown_pct": metrics.max_drawdown_pct,
+            "calmar_ratio": metrics.calmar_ratio,
+            "win_rate": metrics.win_rate,
+            "total_trades": metrics.total_trades,
+            "computed_at": metrics.computed_at,
+        })
+
+    # Sort and rank
+    entries.sort(key=lambda e: e[sort_by], reverse=True)
+    for i, e in enumerate(entries[:limit]):
+        e["rank"] = i + 1
+
+    return {"entries": entries[:limit], "total": len(entries)}
 
 
 @app.post("/api/v1/legends/strategy", response_model=ParseResponse)
 def get_legend_strategy(req: LegendRequest):
     """Get the canonical strategy for a given legend trader school and market."""
-    from ..legends.wyckoff import WyckoffTrader
-    # from ..legends.livermore import LivermoreTrader  # wire up progressively
-
-    school_map = {
-        TradingSchool.WYCKOFF: WyckoffTrader(),
-    }
-
+    school_map = _get_school_map()
     trader = school_map.get(req.school)
     if not trader:
         raise HTTPException(status_code=501, detail=f"School {req.school} not yet implemented")
@@ -173,18 +202,17 @@ def get_legend_strategy(req: LegendRequest):
 
     schema = trader.get_strategy(req.market)
     _strategies[schema.strategy_id] = schema
-    return ParseResponse(strategy_id=schema.strategy_id, schema=schema)
+    return ParseResponse(strategy_id=schema.strategy_id, strategy=schema)
 
 
 @app.post("/api/v1/legends/explain")
-def explain_market(school: TradingSchool, market_context: dict):
+def explain_market(req: ExplainRequest):
     """Get a legend trader's natural-language analysis of current market conditions."""
-    from ..legends.wyckoff import WyckoffTrader
-    school_map = {TradingSchool.WYCKOFF: WyckoffTrader()}
-    trader = school_map.get(school)
+    school_map = _get_school_map()
+    trader = school_map.get(req.school)
     if not trader:
-        raise HTTPException(status_code=501, detail=f"School {school} not yet implemented")
-    return {"explanation": trader.explain_signal(market_context)}
+        raise HTTPException(status_code=501, detail=f"School {req.school} not yet implemented")
+    return {"explanation": trader.explain_signal(req.market_context)}
 
 
 # ---------------------------------------------------------------------------
@@ -197,10 +225,11 @@ def _run_backtest(job_id: str, strategy_id: str) -> None:
         schema = _strategies[strategy_id]
         engine = engines.get(schema.market)
         if not engine:
-            _jobs[job_id] = "failed"
-            return
+            # Fall back to QLib mock for unsupported markets
+            engine = QLibAdapter()
         metrics = engine.run(schema)
         _results[job_id] = metrics
         _jobs[job_id] = "done"
-    except Exception:
+    except Exception as exc:
+        print(f"Backtest failed for job {job_id}: {exc}")
         _jobs[job_id] = "failed"

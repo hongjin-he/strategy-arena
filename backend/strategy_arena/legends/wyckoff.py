@@ -18,7 +18,8 @@ from ..core.schema import (
     EntryCondition, Indicator, ExitConditions,
     PositionSizing, BacktestConfig, MARKET_ENGINE_MAP,
 )
-from .base import LegendTrader, SchoolProfile
+from .base import LegendTrader
+from ..core.schema import SchoolProfile
 
 
 class WyckoffTrader(LegendTrader):
@@ -27,24 +28,23 @@ class WyckoffTrader(LegendTrader):
     def profile(self) -> SchoolProfile:
         return SchoolProfile(
             school=TradingSchool.WYCKOFF,
-            name_en="Wyckoff Price-Volume School",
-            name_zh="威科夫量價關係派",
-            representative="Richard D. Wyckoff (1873–1934)",
-            philosophy="Price and volume together reveal what the composite operator is doing; "
-                       "never fight the tape, read it.",
-            core_principles=[
-                "The Law of Supply and Demand: price rises when demand exceeds supply",
-                "The Law of Cause and Effect: accumulation (cause) precedes markup (effect)",
-                "The Law of Effort and Result: volume effort should match price result; "
-                "divergence signals manipulation",
-                "Accumulation = flat range + high volume on down days + low volume on up days",
-                "Spring = fake breakdown below support on low volume → reversal signal",
-                "Sign of Strength (SOS) = wide spread up day on above-average volume after spring",
-                "Last Point of Support (LPS) = pullback after SOS on shrinking volume = optimal entry",
+            name="Wyckoff Price-Volume School",
+            chinese_name="威科夫量價關係派",
+            core_principle=(
+                "Price and volume together reveal what the Composite Operator is doing. "
+                "Markets move through predictable cycles: Accumulation → Markup → Distribution → Markdown. "
+                "Never fight the tape — read it."
+            ),
+            key_signals=[
+                "Accumulation: flat range + high volume down days + low volume up days",
+                "Spring: fake breakdown below support on low volume → snap-back",
+                "Sign of Strength (SOS): wide up day on above-average volume after spring",
+                "Last Point of Support (LPS): pullback after SOS on shrinking volume = optimal entry",
+                "Volume < 70% average on pullback = weak supply (bullish)",
+                "OBV rising = smart money accumulating in background",
             ],
+            risk_approach="Stop below spring low; 8% trailing stop as markup develops. Never hold through distribution volume.",
             suitable_markets=[Market.A_SHARE, Market.US, Market.HK, Market.CRYPTO],
-            typical_holding_period="weeks to months",
-            risk_profile="moderate",
         )
 
     def get_strategy(self, market: Market) -> StrategySchema:

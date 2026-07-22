@@ -140,9 +140,9 @@ class PerformanceMetrics(BaseModel):
 
 
 class LeaderboardEntry(BaseModel):
-    rank: int
+    rank: Optional[int] = None
     strategy_id: str
-    author: str
+    author: Optional[str] = "anonymous"
     raw_insight: str
     market: Market
     school: TradingSchool
@@ -151,3 +151,17 @@ class LeaderboardEntry(BaseModel):
     daily_return_pct: float
     sharpe_ratio: float
     max_drawdown_pct: float
+    calmar_ratio: float = 0.0
+    win_rate: float = 0.0
+    total_trades: int = 0
+    computed_at: Optional[str] = None
+
+
+class SchoolProfile(BaseModel):
+    school: TradingSchool
+    name: str
+    chinese_name: str
+    core_principle: str
+    key_signals: List[str]
+    risk_approach: str
+    suitable_markets: List[Market]

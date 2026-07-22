@@ -81,9 +81,9 @@ export interface PerformanceMetrics {
 }
 
 export interface LeaderboardEntry {
-  rank: number;
+  rank?: number;
   strategy_id: string;
-  author: string;
+  author?: string;
   raw_insight: string;
   market: Market;
   school: TradingSchool;
@@ -92,6 +92,10 @@ export interface LeaderboardEntry {
   daily_return_pct: number;
   sharpe_ratio: number;
   max_drawdown_pct: number;
+  calmar_ratio: number;
+  win_rate: number;
+  total_trades: number;
+  computed_at?: string;
 }
 
 export const MARKET_LABELS: Record<Market, string> = {
@@ -103,12 +107,13 @@ export const MARKET_LABELS: Record<Market, string> = {
   FX: "外匯",
 };
 
-export const SCHOOL_LABELS: Record<TradingSchool, { en: string; zh: string }> = {
-  wyckoff:           { en: "Wyckoff",           zh: "威科夫量價派" },
-  livermore:         { en: "Livermore",          zh: "利弗莫爾趨勢派" },
-  baifanv:           { en: "Bottleneck",         zh: "白髮女突破派" },
-  liangsheng:        { en: "Quantitative",       zh: "梁聖量化派" },
-  macro_fundamental: { en: "Macro/Fundamental",  zh: "達利歐/巴菲特宏觀派" },
-  xu_xiang:          { en: "A-Share Hot Money",  zh: "徐翔游資派" },
-  custom:            { en: "Custom",             zh: "自定義策略" },
+// Simple string labels used in UI — format: "EN · ZH"
+export const SCHOOL_LABELS: Record<TradingSchool, string> = {
+  wyckoff:           "Wyckoff · 威科夫量價派",
+  livermore:         "Livermore · 利弗莫爾趨勢派",
+  baifanv:           "白髮女突破派",
+  liangsheng:        "梁聖量化派",
+  macro_fundamental: "Dalio/Buffett · 宏觀基本面派",
+  xu_xiang:          "徐翔游資派",
+  custom:            "Custom",
 };

@@ -28,7 +28,7 @@ export default function StrategyInput({ market }: Props) {
       });
       if (!res.ok) throw new Error(await res.text());
       const data = await res.json();
-      setSchema(data.schema);
+      setSchema(data.strategy);
       setStep("parsed");
     } catch (e) {
       setError(String(e));
